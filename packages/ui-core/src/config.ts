@@ -66,6 +66,39 @@ export interface DavepiUiConfig {
   categoryOrder?: string[];
   /** Home / dashboard page customization. */
   dashboard?: DashboardConfig;
+  /**
+   * Conversational agent (a `@davepi/agent` process) fronting this backend.
+   * When set and the agent is reachable, the admin portal replaces the
+   * dashboard's default resource-card grid with a chat panel wired to the
+   * agent. Omit (or set `enabled: false`) to always show the plain
+   * dashboard. See {@link AgentConfig}.
+   */
+  agent?: AgentConfig;
+}
+
+export interface AgentConfig {
+  /**
+   * Base URL of the agent's HTTP channel (its `GET /health` + `POST /chat`
+   * endpoints). Typically `http://localhost:5060` in dev. The agent must
+   * list the admin's origin in `AGENT_CORS_ORIGINS` for the browser to
+   * reach it cross-origin.
+   */
+  url: string;
+  /**
+   * Master switch. Default `true` when `url` is set. Set `false` to keep the
+   * agent configured but suppress the dashboard swap (e.g. behind a flag).
+   */
+  enabled?: boolean;
+  /**
+   * Heading shown above the chat. Defaults to the `name` reported by the
+   * agent's `/health` (the `AGENT_KEY`, title-cased), else `'Assistant'`.
+   */
+  title?: string;
+  /**
+   * Placeholder text for the chat composer. Default:
+   * `'Ask the assistant…'`.
+   */
+  placeholder?: string;
 }
 
 export interface DashboardConfig {

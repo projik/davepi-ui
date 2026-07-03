@@ -1,0 +1,127 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import {
+  probeAgent,
+  streamAgentChat,
+  type AgentChatEvent,
+} from '../src/agent/client.js';
+
+/**
+ * Coverage for the standalone agent client: the `/health` probe (which drives
+ * the dashboard→chat swap) and the SSE frame parser for `/chat`. The parser
+ * must reassemble events split across chunk boundaries and forward the
+ * orchestrator's event types unchanged.
+ */
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function jsonResponse(body: unknown, init: { status?: number; ok?: boolean } = {}) {
+  return {
+    ok: init.ok ?? true,
+    status: init.status ?? 200,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    json: async () => body,
+  } as unknown as Response;
+}
+
+/** Build a mock streaming Response whose body yields the given chunks. */
+function sseResponse(chunks: string[]) {
+  const encoder = new TextEncoder();
+  let i = 0;
+  const reader = {
+    read: async () => {
+      if (i < chunks.length) return { value: encoder.encode(chunks[i++]), done: false };
+      return { value: undefined, done: true };
+    },
+  };
+  return {
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'content-type': 'text/event-stream' }),
+    body: { getReader: () => reader },
+  } as unknown as Response;
+}
+
+describe('probeAgent', () => {
+  it('returns the identity payload for a reachable davepi agent', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          ok: true,
+          agent: 'davepi-agent',
+          auth: 'service',
+          agentKey: 'content-lead',
+          name: 'Content Lead',
+          isTeam: true,
+          team: [{ key: 'writer', name: 'Writer' }],
+        })
+      )
+    );
+    const info = await probeAgent('http://localhost:5060');
+    expect(info).not.toBeNull();
+    expect(info!.name).toBe('Content Lead');
+    expect(info!.isTeam).toBe(true);
+    expect(info!.team).toEqual([{ key: 'writer', name: 'Writer' }]);
+  });
+
+  it('returns null for a non-agent response', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ hello: 'world' })));
+    expect(await probeAgent('http://localhost:5060')).toBeNull();
+  });
+
+  it('returns null (never throws) on a network error', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
+    expect(await probeAgent('http://localhost:5060')).toBeNull();
+  });
+});
+
+describe('streamAgentChat', () => {
+  it('parses SSE frames split across chunk boundaries', async () => {
+    // A `token` frame deliberately split mid-JSON, then a `done` frame.
+    const chunks = [
+      'event: token\ndata: {"type":"to',
+      'ken","text":"Hel',
+      'lo"}\n\n',
+      'event: done\ndata: {"type":"done"}\n\n',
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(chunks)));
+    const events: AgentChatEvent[] = [];
+    await streamAgentChat('http://localhost:5060', { message: 'hi' }, (e) => events.push(e));
+    expect(events).toEqual([
+      { type: 'token', text: 'Hello' },
+      { type: 'done' },
+    ]);
+  });
+
+  it('forwards tool_call, render, and final events verbatim', async () => {
+    const chunks = [
+      'event: tool_call\ndata: {"type":"tool_call","name":"list_article"}\n\n',
+      'event: render\ndata: {"type":"render","payload":{"type":"table","title":null,"columns":[{"key":"a","label":"A"}],"rows":[{"a":1}]}}\n\n',
+      'event: final\ndata: {"type":"final","text":"done","history":[]}\n\n',
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(chunks)));
+    const events: AgentChatEvent[] = [];
+    await streamAgentChat('http://localhost:5060', { message: 'go' }, (e) => events.push(e));
+    expect(events.map((e) => e.type)).toEqual(['tool_call', 'render', 'final']);
+    expect(events[1]).toMatchObject({ type: 'render', payload: { type: 'table' } });
+  });
+
+  it('surfaces a non-stream JSON error as an error event', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(
+          { error: { code: 'UNLINKED', message: 'link first', linkUrl: 'http://x/link/1' } },
+          { status: 401, ok: false }
+        )
+      )
+    );
+    const events: AgentChatEvent[] = [];
+    await streamAgentChat('http://localhost:5060', { message: 'hi' }, (e) => events.push(e));
+    expect(events).toEqual([
+      { type: 'error', code: 'UNLINKED', message: 'link first', linkUrl: 'http://x/link/1' },
+    ]);
+  });
+});

@@ -12,6 +12,16 @@ export default defineConfig({
   branding: { name: 'davepi-ui' },
   categoryOrder: ['CRM', 'Catalogue', 'Delivery'],
 
+  // Conversational agent (a `@davepi/agent` process) fronting this backend.
+  // When `VITE_AGENT_URL` is set (create-davepi-app wires it automatically for
+  // templates that ship an agent) and the agent is reachable, the dashboard
+  // is replaced by a chat panel. If the agent is a team, you chat with the
+  // leader — delegation happens server-side. Remove this block to always show
+  // the plain resource dashboard.
+  ...(import.meta.env.VITE_AGENT_URL
+    ? { agent: { url: import.meta.env.VITE_AGENT_URL as string } }
+    : {}),
+
   // Home page customization. Drop `showResourceCards: false` for a blank
   // canvas, then edit `src/pages/DashboardPage.tsx` to add your own widgets.
   // dashboard: {

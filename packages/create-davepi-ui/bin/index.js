@@ -68,12 +68,13 @@ function flag(args, name, { requireValue = false } = {}) {
 }
 
 function usage() {
-  out('Usage: npx create-davepi-ui <name> [--api-url <url>] [--no-install] [--auth oauth]');
+  out('Usage: npx create-davepi-ui <name> [--api-url <url>] [--agent-url <url>] [--no-install] [--auth oauth]');
   out('');
   out('Flags:');
-  out('  --api-url <url>   davepi backend base URL (default: http://localhost:4001)');
-  out('  --no-install      skip the post-scaffold `npm install`');
-  out('  --auth oauth      enable OAuth authentication (interactive prompts for providers)');
+  out('  --api-url <url>    davepi backend base URL (default: http://localhost:4001)');
+  out('  --agent-url <url>  @davepi/agent base URL; makes the dashboard a chat panel (e.g. http://localhost:5060)');
+  out('  --no-install       skip the post-scaffold `npm install`');
+  out('  --auth oauth       enable OAuth authentication (interactive prompts for providers)');
 }
 
 function copyTree(src, dst, skip) {
@@ -284,10 +285,16 @@ async function main() {
     process.exit(1);
   }
 
-  let apiUrl, skipInstall, authFlag, oauthConfig;
+  let apiUrl, agentUrl, skipInstall, authFlag, oauthConfig;
   try {
     const a = flag(args, '--api-url', { requireValue: true });
     apiUrl = typeof a === 'string' ? a : DEFAULT_API_URL;
+    // Optional: base URL of a `@davepi/agent` process fronting the backend.
+    // When set, the scaffolded admin swaps its dashboard for a chat panel
+    // wired to the agent (create-davepi-app passes this for templates that
+    // ship an agent). Omit for a plain resource dashboard.
+    const ag = flag(args, '--agent-url', { requireValue: true });
+    agentUrl = typeof ag === 'string' ? ag : null;
     skipInstall = flag(args, '--no-install') === true;
     const auth = flag(args, '--auth', { requireValue: true });
     authFlag = typeof auth === 'string' ? auth : null;
@@ -332,7 +339,11 @@ async function main() {
   }
 
   // Write a starter `.env` so the user can run `npm run dev` immediately.
-  fs.writeFileSync(path.join(target, '.env'), `VITE_API_URL=${apiUrl}\n`);
+  // `VITE_AGENT_URL`, when present, turns the dashboard into a chat panel
+  // (see `davepi-ui.config.ts`).
+  const envLines = [`VITE_API_URL=${apiUrl}`];
+  if (agentUrl) envLines.push(`VITE_AGENT_URL=${agentUrl}`);
+  fs.writeFileSync(path.join(target, '.env'), envLines.join('\n') + '\n');
 
   if (!skipInstall) {
     out('Installing dependencies…');
