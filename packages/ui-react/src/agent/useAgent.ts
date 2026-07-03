@@ -57,7 +57,9 @@ export function useAgent(): AgentState {
   const info = query.data ?? null;
   return {
     configured,
-    available: configured && info != null,
+    // Only swap to chat when the agent is reachable AND not self-reporting
+    // unhealthy (`ok: false`) — a degraded agent falls back to the dashboard.
+    available: configured && info != null && info.ok !== false,
     url,
     title: agentCfg?.title ?? info?.name ?? null,
     placeholder: agentCfg?.placeholder ?? 'Ask the assistant…',

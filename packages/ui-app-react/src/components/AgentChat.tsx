@@ -179,6 +179,10 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
         error: err instanceof Error ? err.message : 'Failed to reach the agent',
       }));
     } finally {
+      // Defensive: streamAgentChat synthesises a terminal `done` on EOF, but
+      // if it rejected before any event the assistant bubble could still be
+      // pending — clear it so the spinner never gets stuck.
+      patchLast((t) => (t.pending ? { ...t, pending: false } : t));
       setBusy(false);
       abortRef.current = null;
     }

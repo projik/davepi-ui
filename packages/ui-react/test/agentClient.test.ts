@@ -95,6 +95,40 @@ describe('streamAgentChat', () => {
     ]);
   });
 
+  it('parses CRLF-delimited SSE frames', async () => {
+    const chunks = [
+      'event: token\r\ndata: {"type":"token","text":"hi"}\r\n\r\n',
+      'event: done\r\ndata: {"type":"done"}\r\n\r\n',
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(chunks)));
+    const events: AgentChatEvent[] = [];
+    await streamAgentChat('http://localhost:5060', { message: 'hi' }, (e) => events.push(e));
+    expect(events).toEqual([
+      { type: 'token', text: 'hi' },
+      { type: 'done' },
+    ]);
+  });
+
+  it('synthesises a terminal done event when the stream ends without one', async () => {
+    // Server drops the connection after a token, never sending done/final.
+    const chunks = ['event: token\ndata: {"type":"token","text":"x"}\n\n'];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(chunks)));
+    const events: AgentChatEvent[] = [];
+    await streamAgentChat('http://localhost:5060', { message: 'hi' }, (e) => events.push(e));
+    expect(events).toEqual([
+      { type: 'token', text: 'x' },
+      { type: 'done' },
+    ]);
+  });
+
+  it('does not double-emit done when the server already sent one', async () => {
+    const chunks = ['event: done\ndata: {"type":"done"}\n\n'];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(chunks)));
+    const events: AgentChatEvent[] = [];
+    await streamAgentChat('http://localhost:5060', { message: 'hi' }, (e) => events.push(e));
+    expect(events).toEqual([{ type: 'done' }]);
+  });
+
   it('forwards tool_call, render, and final events verbatim', async () => {
     const chunks = [
       'event: tool_call\ndata: {"type":"tool_call","name":"list_article"}\n\n',

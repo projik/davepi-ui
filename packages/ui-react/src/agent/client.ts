@@ -159,6 +159,7 @@ export async function streamAgentChat(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let sawTerminal = false;
 
   const flushFrame = (frame: string) => {
     // An SSE frame is a set of `field: value` lines. We only care about the
@@ -178,13 +179,17 @@ export async function streamAgentChat(
     }
     const type = evt.type as AgentChatEvent['type'] | undefined;
     if (!type) return;
+    if (type === 'done' || type === 'final' || type === 'error') sawTerminal = true;
     onEvent(evt as unknown as AgentChatEvent);
   };
 
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    // Normalise CRLF → LF so frames delimited with `\r\n\r\n` (a valid SSE
+    // line ending) frame correctly under the `\n\n` split below, and so
+    // `data:` lines don't keep a trailing `\r` that would corrupt the JSON.
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
     // Frames are separated by a blank line (\n\n).
     let sep: number;
     while ((sep = buffer.indexOf('\n\n')) !== -1) {
@@ -194,4 +199,8 @@ export async function streamAgentChat(
     }
   }
   if (buffer.trim()) flushFrame(buffer);
+  // The server should close with a `done` (or `error` / `final`) event, but a
+  // dropped connection can hit EOF without one. Synthesise a terminal `done`
+  // so the caller never leaves the turn stuck in a pending state.
+  if (!sawTerminal) onEvent({ type: 'done' });
 }
