@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useDavepiConfig, useDescribe } from '@davepi/ui-react';
+import { useAgent, useDavepiConfig, useDescribe } from '@davepi/ui-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ResourceIcon } from '@/components/ResourceIcon';
+import { AgentChat } from '@/components/AgentChat';
 
 /**
  * Default home view. Shows a high-level breakdown of registered resources.
@@ -17,6 +18,7 @@ import { ResourceIcon } from '@/components/ResourceIcon';
 export function DashboardPage() {
   const { data, isPending, error } = useDescribe();
   const { config, resolveResource } = useDavepiConfig();
+  const agent = useAgent();
   const dash = config.dashboard ?? {};
   const showCards = dash.showResourceCards ?? true;
   // `subtitle: ''` hides the line; `undefined` falls back to default copy.
@@ -33,6 +35,21 @@ export function DashboardPage() {
       .map((path) => ({ path, cfg: resolveResource(path) }))
       .filter(({ cfg }) => !cfg.hidden);
   }, [data, showCards, dash.resourceCards, resolveResource]);
+
+  // When the project ships a reachable agent, the dashboard becomes a chat
+  // panel wired to it. `useAgent` returns `available: false` (no swap) when
+  // no agent is configured or the agent process is down, so the plain
+  // dashboard is always the fallback.
+  if (agent.available && agent.url) {
+    return (
+      <AgentChat
+        url={agent.url}
+        title={agent.title ?? 'Assistant'}
+        placeholder={agent.placeholder}
+        info={agent.info}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
