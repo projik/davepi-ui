@@ -1,6 +1,6 @@
 # @davepi/ui-react
 
-## 0.5.0
+## 0.6.0
 
 ### Minor Changes
 
@@ -16,7 +16,7 @@
 
 - Updated dependencies [[`1357c02`](https://github.com/projik/davepi-ui/commit/1357c02ee894f0cbbd7c861236bcd051c47a82e1), [`40d419a`](https://github.com/projik/davepi-ui/commit/40d419ae82861e4c0bc966bbab9cb8bf9b6feec7)]:
 - Updated dependencies [[`40d419a`](https://github.com/projik/davepi-ui/commit/40d419ae82861e4c0bc966bbab9cb8bf9b6feec7)]:
-  - @davepi/ui-core@0.5.0
+  - @davepi/ui-core@0.6.0
 
 ## 0.4.0
 
