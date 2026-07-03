@@ -1,5 +1,11 @@
 # create-davepi-ui
 
+## 0.5.1
+
+### Patch Changes
+
+- Republish so the scaffolded admin pins the agent-chat release of `@davepi/ui-*`. `create-davepi-ui@0.5.0` shipped with its template pinning `@davepi/ui-* ^0.5.0`, but the `0.5.0` on npm predates the agent-chat feature (the intended `0.5.0` collided with an existing version and never published). The linked packages are re-released as `0.6.0`; this bump regenerates `pinned-versions.json` to `^0.6.0` so `npx create-davepi-ui` scaffolds an admin that actually resolves the agent-detecting dashboard.
+
 ## 0.5.0
 
 ### Minor Changes

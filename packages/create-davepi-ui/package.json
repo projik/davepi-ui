@@ -1,6 +1,6 @@
 {
   "name": "create-davepi-ui",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Scaffolder for new davepi-ui projects. Run: npx create-davepi-ui <name> [--api-url <url>] [--auth oauth]",
   "license": "MIT",
   "author": "David Baxter <dave@unlockedequity.com>",
