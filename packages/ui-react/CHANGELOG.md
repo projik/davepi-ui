@@ -1,5 +1,22 @@
 # @davepi/ui-react
 
+## 0.5.0
+
+### Minor Changes
+
+- [#24](https://github.com/projik/davepi-ui/pull/24) [`1357c02`](https://github.com/projik/davepi-ui/commit/1357c02ee894f0cbbd7c861236bcd051c47a82e1) Thanks [@projik](https://github.com/projik)! - Detect a `@davepi/agent` and turn the dashboard into a chat panel.
+
+  When the app config declares an agent and it is reachable, the admin portal replaces the dashboard's resource-card grid with a standard AI chat interface wired to the agent. If the agent is a team, you chat with the leader — delegation happens server-side, so the browser always talks to the one `POST /chat` endpoint.
+
+  - `@davepi/ui-core`: new `AgentConfig` on `DavepiUiConfig.agent` (`url`, optional `enabled` / `title` / `placeholder`).
+  - `@davepi/ui-react`: new `useAgent()` hook (reads `config.agent`, probes the agent's `GET /health` for liveness + identity, and reports `available` so a down agent transparently falls back to the plain dashboard), plus a standalone agent client (`probeAgent`, `streamAgentChat`, and the `AgentInfo` / `AgentChatEvent` / `AgentRenderPayload` / `ChatMessage` types). The client is decoupled from the davepi HTTP client because the agent is a separate process; chat runs as the agent's configured identity.
+  - `@davepi/ui-app-react` (template): a new `AgentChat` component (streaming text, tool-call chips, `render_table` tables, team roster in the header) and a `DashboardPage` that swaps to it when `useAgent().available`. Reads the agent base URL from `VITE_AGENT_URL` (auto-wired by create-davepi-app for templates that ship an agent).
+
+### Patch Changes
+
+- Updated dependencies [[`1357c02`](https://github.com/projik/davepi-ui/commit/1357c02ee894f0cbbd7c861236bcd051c47a82e1), [`40d419a`](https://github.com/projik/davepi-ui/commit/40d419ae82861e4c0bc966bbab9cb8bf9b6feec7)]:
+  - @davepi/ui-core@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes

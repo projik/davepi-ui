@@ -1,5 +1,12 @@
 # @davepi/ui-mcp
 
+## 0.5.0
+
+### Patch Changes
+
+- Updated dependencies [[`1357c02`](https://github.com/projik/davepi-ui/commit/1357c02ee894f0cbbd7c861236bcd051c47a82e1), [`40d419a`](https://github.com/projik/davepi-ui/commit/40d419ae82861e4c0bc966bbab9cb8bf9b6feec7)]:
+  - @davepi/ui-core@0.5.0
+
 ## 0.3.0
 
 ### Patch Changes

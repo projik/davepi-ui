@@ -1,5 +1,11 @@
 # create-davepi-ui
 
+## 0.5.0
+
+### Minor Changes
+
+- [#24](https://github.com/projik/davepi-ui/pull/24) [`1357c02`](https://github.com/projik/davepi-ui/commit/1357c02ee894f0cbbd7c861236bcd051c47a82e1) Thanks [@projik](https://github.com/projik)! - Add `--agent-url <url>` to the scaffolder. When passed, it writes `VITE_AGENT_URL` into the generated `.env`, which the app config reads into `config.agent.url` — so the scaffolded admin's dashboard becomes a chat panel wired to a `@davepi/agent` process. `create-davepi-app` passes this automatically for templates that ship an agent (default agent HTTP port `:5060`); omit it for a plain resource dashboard.
+
 ## 0.4.0
 
 ### Minor Changes
