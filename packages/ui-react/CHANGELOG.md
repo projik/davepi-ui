@@ -1,5 +1,13 @@
 # @davepi/ui-react
 
+## 0.7.0
+
+### Minor Changes
+
+- Agent chat: support persisting and resuming conversations against `@davepi/agent` ≥ 0.5.0.
+
+  `streamAgentChat` now accepts an optional `conversationId` (sent on `POST /chat` so service-mode agents persist the transcript). Adds `listConversations` (`GET /conversations`, feature-detects — returns `null` on older agents) and `getConversation` (`GET /conversations/:id`, path-encoded) for building a conversation sidebar with click-to-resume, plus the `ConversationSummary` / `ConversationDetail` / `ConversationStatus` types.
+
 ## 0.6.0
 
 ### Minor Changes

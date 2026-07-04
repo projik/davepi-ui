@@ -2,6 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   probeAgent,
   streamAgentChat,
+  listConversations,
+  getConversation,
   type AgentChatEvent,
 } from '../src/agent/client.js';
 
@@ -157,5 +159,77 @@ describe('streamAgentChat', () => {
     expect(events).toEqual([
       { type: 'error', code: 'UNLINKED', message: 'link first', linkUrl: 'http://x/link/1' },
     ]);
+  });
+
+  it('sends conversationId in the body only when provided', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse(['event: done\ndata: {"type":"done"}\n\n']));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await streamAgentChat('http://localhost:5060', { message: 'hi' }, () => {});
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('conversationId');
+
+    await streamAgentChat(
+      'http://localhost:5060',
+      { message: 'hi', conversationId: 'sess-3f9c' },
+      () => {}
+    );
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+      conversationId: 'sess-3f9c',
+    });
+  });
+});
+
+describe('listConversations', () => {
+  it('returns the conversations array on success', async () => {
+    const rows = [
+      { conversationId: 'sess-3f9c', channelUserId: null, status: 'open', lastTurnAt: 'x', preview: 'hi' },
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ conversations: rows })));
+    expect(await listConversations('http://localhost:5060')).toEqual(rows);
+  });
+
+  it('returns null when the route 404s (agent < 0.5.0)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, { status: 404, ok: false })));
+    expect(await listConversations('http://localhost:5060')).toBeNull();
+  });
+
+  it('returns null (never throws) on a network error or malformed body', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
+    expect(await listConversations('http://localhost:5060')).toBeNull();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ nope: true })));
+    expect(await listConversations('http://localhost:5060')).toBeNull();
+  });
+});
+
+describe('getConversation', () => {
+  it('returns the transcript and path-encodes the id', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        conversationId: 'a/b',
+        status: 'open',
+        lastTurnAt: 'x',
+        history: [{ role: 'user', content: 'hi' }],
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const detail = await getConversation('http://localhost:5060', 'a/b');
+    expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:5060/conversations/a%2Fb');
+    expect(detail.history).toEqual([{ role: 'user', content: 'hi' }]);
+  });
+
+  it('throws on 404', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, { status: 404, ok: false })));
+    await expect(getConversation('http://localhost:5060', 'nope')).rejects.toThrow(
+      'Conversation not found'
+    );
+  });
+
+  it('defaults history to an empty array when missing', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse({ conversationId: 'x', status: 'open', lastTurnAt: 'x' }))
+    );
+    const detail = await getConversation('http://localhost:5060', 'x');
+    expect(detail.history).toEqual([]);
   });
 });

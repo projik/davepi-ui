@@ -1,11 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Send, Bot, User, Wrench, Users, AlertTriangle, Loader2 } from 'lucide-react';
+import {
+  Send,
+  Bot,
+  User,
+  Wrench,
+  Users,
+  AlertTriangle,
+  Loader2,
+  Plus,
+  MessageSquare,
+} from 'lucide-react';
 import {
   streamAgentChat,
+  listConversations,
+  getConversation,
   type AgentInfo,
   type ChatMessage,
   type AgentRenderPayload,
   type AgentTablePayload,
+  type ConversationSummary,
+  type ConversationStatus,
 } from '@davepi/ui-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -29,6 +43,14 @@ import { cn } from '@/lib/utils';
  * delegation happens server-side and "chatting with the leader" needs no
  * special handling here. The team roster (if any) is surfaced in the header.
  *
+ * Persistence & resume (agent ≥ 0.5.0): in *service* mode the agent persists a
+ * conversation only when the client sends a stable `conversationId` on
+ * `POST /chat`. We mint one per conversation, hold it in `sessionStorage` so a
+ * reload continues the same transcript, and send it on every turn. A sidebar
+ * lists past conversations (`GET /conversations`) and resumes one on click
+ * (`GET /conversations/:id`). The sidebar feature-detects: older agents 404
+ * these routes, so it stays hidden and the chat works exactly as before.
+ *
  * This file lives in the app template on purpose — clone-and-edit it to
  * restyle the chat, add message persistence, or render charts.
  */
@@ -38,6 +60,64 @@ interface AgentChatProps {
   title: string;
   placeholder: string;
   info: AgentInfo | null;
+}
+
+/**
+ * Per-agent `sessionStorage` key for the active conversation id, so a reload
+ * (or new tab from the same session) continues the same transcript instead of
+ * silently forking a fresh one. Keyed by agent URL to avoid one agent's id
+ * leaking into another when the operator repoints the app.
+ */
+const STORAGE_PREFIX = 'davepi:agent:conversation:';
+const storageKey = (url: string) => `${STORAGE_PREFIX}${url}`;
+
+function loadStoredId(url: string): string | null {
+  try {
+    return sessionStorage.getItem(storageKey(url));
+  } catch {
+    return null;
+  }
+}
+
+function storeId(url: string, id: string | null): void {
+  try {
+    if (id) sessionStorage.setItem(storageKey(url), id);
+    else sessionStorage.removeItem(storageKey(url));
+  } catch {
+    /* private mode / storage disabled — persistence simply degrades to none */
+  }
+}
+
+/** Mint a stable conversation id, falling back if `crypto.randomUUID` is absent. */
+function mintConversationId(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `sess-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+/** Compact relative-ish timestamp for the sidebar (e.g. "3m ago", "Jul 4"). */
+function formatTurnAt(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '';
+  const diffMs = Date.now() - then;
+  const min = Math.round(diffMs / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+const STATUS_DOT: Record<string, string> = {
+  open: 'bg-emerald-500',
+  resolved: 'bg-sky-500',
+  abandoned: 'bg-muted-foreground/40',
+};
+
+function statusDotClass(status: ConversationStatus): string {
+  return STATUS_DOT[status] ?? 'bg-muted-foreground/40';
 }
 
 /** One rendered turn. Assistant turns accumulate streamed text + tool traces. */
@@ -99,6 +179,85 @@ function RenderPayload({ payload }: { payload: AgentRenderPayload }) {
   );
 }
 
+/**
+ * Left-rail list of persisted conversations. Rendered only when the agent
+ * answered `GET /conversations` (see `sidebarAvailable` in `AgentChat`), so
+ * older agents that 404 the route never show it.
+ */
+function ConversationSidebar({
+  conversations,
+  activeId,
+  loading,
+  sharedIdentity,
+  onSelect,
+  onNew,
+}: {
+  conversations: ConversationSummary[];
+  activeId: string | null;
+  loading: boolean;
+  sharedIdentity: boolean;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+}) {
+  return (
+    <aside className="hidden w-64 shrink-0 flex-col border-r pr-3 md:flex">
+      <Button
+        onClick={onNew}
+        variant="outline"
+        size="sm"
+        className="mb-3 w-full justify-start gap-2"
+      >
+        <Plus className="size-4" />
+        New chat
+      </Button>
+
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+        {loading && conversations.length === 0 ? (
+          <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" />
+            Loading…
+          </div>
+        ) : conversations.length === 0 ? (
+          <p className="px-2 py-3 text-xs text-muted-foreground">
+            No saved conversations yet.
+          </p>
+        ) : (
+          conversations.map((c) => (
+            <button
+              key={c.conversationId}
+              type="button"
+              onClick={() => onSelect(c.conversationId)}
+              className={cn(
+                'flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent',
+                c.conversationId === activeId && 'bg-accent'
+              )}
+            >
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={cn('size-1.5 shrink-0 rounded-full', statusDotClass(c.status))}
+                  title={c.status}
+                />
+                <span className="truncate">
+                  {c.preview || c.conversationId}
+                </span>
+              </span>
+              <span className="pl-3 text-[11px] text-muted-foreground">
+                {formatTurnAt(c.lastTurnAt)}
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+
+      {sharedIdentity ? (
+        <p className="mt-2 border-t pt-2 text-[11px] leading-snug text-muted-foreground">
+          Conversations are shared by all admins of this deployment.
+        </p>
+      ) : null}
+    </aside>
+  );
+}
+
 export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
@@ -106,12 +265,54 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
+  // Persistence is only meaningful in service mode: there the agent keys the
+  // transcript on the `conversationId` we send. In per-user mode it keys on its
+  // own cookie and ignores the body value, so we don't mint or send one.
+  const persistEnabled = info?.auth === 'service';
+
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  // `null` = not yet probed; `true`/`false` = the `/conversations` route
+  // answered / 404'd. The sidebar renders only when `true`.
+  const [sidebarAvailable, setSidebarAvailable] = useState<boolean | null>(null);
+  const [listLoading, setListLoading] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [turns]);
 
   // Abort any in-flight stream if the component unmounts mid-turn.
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // Restore the active conversation id for this session so a reload continues
+  // the same transcript rather than forking a new one. Service mode only.
+  useEffect(() => {
+    if (!persistEnabled) {
+      setConversationId(null);
+      return;
+    }
+    const stored = loadStoredId(url);
+    if (stored) setConversationId(stored);
+  }, [persistEnabled, url]);
+
+  // Feature-detect + populate the sidebar. Returns quietly (hides the sidebar)
+  // when the agent is unreachable or predates the `/conversations` route.
+  const refreshConversations = useCallback(async () => {
+    setListLoading(true);
+    const result = await listConversations(url);
+    setListLoading(false);
+    if (result == null) {
+      setSidebarAvailable(false);
+      return;
+    }
+    setSidebarAvailable(true);
+    setConversations(result);
+  }, [url]);
+
+  useEffect(() => {
+    void refreshConversations();
+  }, [refreshConversations]);
 
   // Mutate the trailing (assistant) turn in place as events stream in.
   const patchLast = useCallback((fn: (t: Turn) => Turn) => {
@@ -132,7 +333,17 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
       .filter((t) => !t.error)
       .map((t) => ({ role: t.role, content: t.content }));
 
+    // Mint the conversation id lazily on the first turn (service mode only),
+    // then reuse it for every subsequent turn so they append to one transcript.
+    let activeId = conversationId;
+    if (persistEnabled && !activeId) {
+      activeId = mintConversationId();
+      setConversationId(activeId);
+      storeId(url, activeId);
+    }
+
     setInput('');
+    setResumeError(null);
     setBusy(true);
     setTurns((prev) => [
       ...prev,
@@ -143,7 +354,15 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      await streamAgentChat(url, { message, history, signal: controller.signal }, (evt) => {
+      await streamAgentChat(
+        url,
+        {
+          message,
+          history,
+          conversationId: persistEnabled ? activeId ?? undefined : undefined,
+          signal: controller.signal,
+        },
+        (evt) => {
         switch (evt.type) {
           case 'token':
             patchLast((t) => ({ ...t, content: t.content + evt.text }));
@@ -185,8 +404,64 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
       patchLast((t) => (t.pending ? { ...t, pending: false } : t));
       setBusy(false);
       abortRef.current = null;
+      // A completed turn may have created/updated a persisted row — refresh the
+      // sidebar so a brand-new conversation shows up (and moves to the top).
+      if (sidebarAvailable !== false) void refreshConversations();
     }
-  }, [input, busy, turns, url, patchLast]);
+  }, [
+    input,
+    busy,
+    turns,
+    url,
+    patchLast,
+    conversationId,
+    persistEnabled,
+    sidebarAvailable,
+    refreshConversations,
+  ]);
+
+  // Start a fresh conversation: drop the transcript and mint a new id.
+  const newChat = useCallback(() => {
+    abortRef.current?.abort();
+    setTurns([]);
+    setInput('');
+    setResumeError(null);
+    if (persistEnabled) {
+      const id = mintConversationId();
+      setConversationId(id);
+      storeId(url, id);
+    } else {
+      setConversationId(null);
+    }
+  }, [persistEnabled, url]);
+
+  // Load a past conversation's transcript and continue posting to its id.
+  const resumeConversation = useCallback(
+    async (id: string) => {
+      if (busy || id === conversationId) return;
+      abortRef.current?.abort();
+      setResumeError(null);
+      try {
+        const detail = await getConversation(url, id);
+        setTurns(
+          detail.history.map((m) => ({
+            role: m.role,
+            content: m.content,
+            tools: [],
+            renders: [],
+            pending: false,
+          }))
+        );
+        setConversationId(detail.conversationId);
+        if (persistEnabled) storeId(url, detail.conversationId);
+      } catch (err) {
+        setResumeError(
+          err instanceof Error ? err.message : 'Failed to load that conversation'
+        );
+      }
+    },
+    [busy, conversationId, url, persistEnabled]
+  );
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -195,13 +470,32 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
     }
   };
 
+  const showSidebar = sidebarAvailable === true;
+
   return (
-    <div className="mx-auto flex h-[calc(100vh-8rem)] w-full max-w-3xl flex-col">
+    <div
+      className={cn(
+        'mx-auto flex h-[calc(100vh-8rem)] w-full gap-4',
+        showSidebar ? 'max-w-5xl' : 'max-w-3xl'
+      )}
+    >
+      {showSidebar ? (
+        <ConversationSidebar
+          conversations={conversations}
+          activeId={conversationId}
+          loading={listLoading}
+          sharedIdentity={persistEnabled}
+          onSelect={(id) => void resumeConversation(id)}
+          onNew={newChat}
+        />
+      ) : null}
+
+      <div className="flex min-w-0 flex-1 flex-col">
       <header className="flex items-center gap-3 border-b pb-3">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
           <Bot className="size-5" />
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h1 className="truncate text-lg font-semibold tracking-tight">{title}</h1>
           {info?.isTeam && info.team.length ? (
             <p className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -212,7 +506,25 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
             <p className="text-xs text-muted-foreground">AI assistant</p>
           )}
         </div>
+        {showSidebar ? (
+          <Button
+            onClick={newChat}
+            variant="ghost"
+            size="icon"
+            className="shrink-0 md:hidden"
+            aria-label="New chat"
+          >
+            <Plus className="size-4" />
+          </Button>
+        ) : null}
       </header>
+
+      {resumeError ? (
+        <div className="mt-2 flex items-start gap-1.5 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          <span>{resumeError}</span>
+        </div>
+      ) : null}
 
       <div className="flex-1 space-y-4 overflow-y-auto py-4">
         {turns.length === 0 ? (
@@ -299,6 +611,7 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
         >
           {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
         </Button>
+      </div>
       </div>
     </div>
   );
