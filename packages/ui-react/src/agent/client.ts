@@ -65,6 +65,34 @@ export interface ChatMessage {
   content: string;
 }
 
+/** Lifecycle state of a persisted conversation. */
+export type ConversationStatus = 'open' | 'resolved' | 'abandoned' | (string & {});
+
+/**
+ * A conversation as listed by `GET /conversations` — metadata only, no
+ * transcript. Newest first, keyed by the stable `conversationId` the client
+ * mints and sends on `POST /chat`.
+ */
+export interface ConversationSummary {
+  conversationId: string;
+  channelUserId: string | null;
+  status: ConversationStatus;
+  /** ISO timestamp of the most recent turn. */
+  lastTurnAt: string;
+  snapshotAt?: string | null;
+  /** Short preview of the conversation (e.g. the opening prompt). */
+  preview: string | null;
+}
+
+/** A full conversation transcript from `GET /conversations/:id`, ready to resume. */
+export interface ConversationDetail {
+  conversationId: string;
+  status: ConversationStatus;
+  lastTurnAt: string;
+  /** Shaped exactly as `POST /chat`'s `history` — load straight into the UI. */
+  history: ChatMessage[];
+}
+
 function joinUrl(base: string, path: string): string {
   return `${base.replace(/\/$/, '')}${path}`;
 }
@@ -115,7 +143,17 @@ export async function probeAgent(
  */
 export async function streamAgentChat(
   baseUrl: string,
-  params: { message: string; history?: ChatMessage[]; signal?: AbortSignal },
+  params: {
+    message: string;
+    history?: ChatMessage[];
+    /**
+     * Stable id for this conversation. Reuse across turns to append to one
+     * persisted transcript (service mode); omit → nothing persisted. In
+     * per-user mode the agent keys on its own cookie and ignores this.
+     */
+    conversationId?: string;
+    signal?: AbortSignal;
+  },
   onEvent: (event: AgentChatEvent) => void
 ): Promise<void> {
   const res = await fetch(joinUrl(baseUrl, '/chat'), {
@@ -127,6 +165,8 @@ export async function streamAgentChat(
       message: params.message,
       history: params.history ?? [],
       stream: true,
+      // Only serialised when set — omitting it preserves the no-persist default.
+      ...(params.conversationId ? { conversationId: params.conversationId } : {}),
     }),
   });
 
@@ -203,4 +243,113 @@ export async function streamAgentChat(
   // dropped connection can hit EOF without one. Synthesise a terminal `done`
   // so the caller never leaves the turn stuck in a pending state.
   if (!sawTerminal) onEvent({ type: 'done' });
+}
+
+/**
+ * Outcome of {@link listConversations}. `conversations` is the listed rows on
+ * success, else `null`. `unsupported` is `true` only when the route is
+ * *definitively* absent (HTTP 404) — an agent older than 0.5.0 — so callers can
+ * hide the sidebar for good. Any other failure (network error, 5xx, malformed
+ * body) leaves `unsupported: false`, marking it a transient miss worth
+ * retrying rather than a permanent capability gap.
+ */
+export interface ConversationListResult {
+  conversations: ConversationSummary[] | null;
+  unsupported: boolean;
+}
+
+/** Coerce an unknown array into well-formed {@link ConversationSummary} rows. */
+function sanitizeSummaries(items: unknown[]): ConversationSummary[] {
+  const out: ConversationSummary[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Record<string, unknown>;
+    if (typeof c.conversationId !== 'string') continue;
+    out.push({
+      conversationId: c.conversationId,
+      channelUserId: typeof c.channelUserId === 'string' ? c.channelUserId : null,
+      status: typeof c.status === 'string' ? (c.status as ConversationStatus) : 'open',
+      lastTurnAt: typeof c.lastTurnAt === 'string' ? c.lastTurnAt : '',
+      snapshotAt: typeof c.snapshotAt === 'string' ? c.snapshotAt : null,
+      preview: typeof c.preview === 'string' ? c.preview : null,
+    });
+  }
+  return out;
+}
+
+/** Keep only well-formed `{ role, content }` turns from an unknown history. */
+function sanitizeHistory(history: unknown): ChatMessage[] {
+  if (!Array.isArray(history)) return [];
+  const out: ChatMessage[] = [];
+  for (const item of history) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Record<string, unknown>;
+    if ((m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') {
+      out.push({ role: m.role, content: m.content });
+    }
+  }
+  return out;
+}
+
+/**
+ * List persisted conversations from the agent's `GET /conversations`, newest
+ * first. Never throws — returns a {@link ConversationListResult} that
+ * distinguishes a definitively-absent route (404, `unsupported: true`) from a
+ * transient miss (`conversations: null, unsupported: false`), so the sidebar
+ * can hide permanently for old agents yet recover from a passing blip. Rows are
+ * sanitised, so callers can render them without extra guards.
+ */
+export async function listConversations(
+  baseUrl: string,
+  signal?: AbortSignal
+): Promise<ConversationListResult> {
+  try {
+    const res = await fetch(joinUrl(baseUrl, '/conversations'), {
+      method: 'GET',
+      signal,
+      credentials: 'include',
+    });
+    if (res.status === 404) return { conversations: null, unsupported: true };
+    if (!res.ok) return { conversations: null, unsupported: false };
+    const body = (await res.json()) as { conversations?: unknown };
+    if (!body || !Array.isArray(body.conversations)) {
+      return { conversations: null, unsupported: false };
+    }
+    return { conversations: sanitizeSummaries(body.conversations), unsupported: false };
+  } catch {
+    return { conversations: null, unsupported: false };
+  }
+}
+
+/**
+ * Fetch a single conversation's full transcript from
+ * `GET /conversations/:conversationId` to resume it. The returned `history`
+ * is shaped exactly as `POST /chat`'s `history`, so it loads straight into the
+ * chat transcript. Throws on a non-2xx (e.g. 404 when the id is unknown) so a
+ * failed click-to-resume can surface an error to the user.
+ */
+export async function getConversation(
+  baseUrl: string,
+  conversationId: string,
+  signal?: AbortSignal
+): Promise<ConversationDetail> {
+  const res = await fetch(
+    joinUrl(baseUrl, `/conversations/${encodeURIComponent(conversationId)}`),
+    { method: 'GET', signal, credentials: 'include' }
+  );
+  if (!res.ok) {
+    throw new Error(
+      res.status === 404
+        ? 'Conversation not found'
+        : `Agent responded ${res.status}`
+    );
+  }
+  const body = (await res.json()) as Partial<ConversationDetail> & { history?: unknown };
+  return {
+    conversationId:
+      typeof body.conversationId === 'string' ? body.conversationId : conversationId,
+    status: typeof body.status === 'string' ? body.status : 'open',
+    lastTurnAt: typeof body.lastTurnAt === 'string' ? body.lastTurnAt : '',
+    history: sanitizeHistory(body.history),
+  };
 }
