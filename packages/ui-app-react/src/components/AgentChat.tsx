@@ -277,13 +277,24 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
   const [sidebarAvailable, setSidebarAvailable] = useState<boolean | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const resumeAbortRef = useRef<AbortController | null>(null);
+  // Monotonic token so an out-of-order resume response (rapid clicks) can't
+  // clobber the most recent selection.
+  const resumeTokenRef = useRef(0);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [turns]);
 
-  // Abort any in-flight stream if the component unmounts mid-turn.
-  useEffect(() => () => abortRef.current?.abort(), []);
+  // Abort any in-flight stream / resume fetch if the component unmounts.
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      resumeAbortRef.current?.abort();
+    },
+    []
+  );
 
   // Restore the active conversation id for this session so a reload continues
   // the same transcript rather than forking a new one. Service mode only.
@@ -296,18 +307,21 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
     if (stored) setConversationId(stored);
   }, [persistEnabled, url]);
 
-  // Feature-detect + populate the sidebar. Returns quietly (hides the sidebar)
-  // when the agent is unreachable or predates the `/conversations` route.
+  // Feature-detect + populate the sidebar. Hides it for good only when the
+  // route is *definitively* absent (`unsupported` — an agent < 0.5.0); a
+  // transient failure leaves the flag untouched so an established sidebar
+  // survives a blip and keeps re-probing on later turns.
   const refreshConversations = useCallback(async () => {
     setListLoading(true);
-    const result = await listConversations(url);
+    const { conversations: rows, unsupported } = await listConversations(url);
     setListLoading(false);
-    if (result == null) {
+    if (rows) {
+      setSidebarAvailable(true);
+      setConversations(rows);
+    } else if (unsupported) {
       setSidebarAvailable(false);
-      return;
     }
-    setSidebarAvailable(true);
-    setConversations(result);
+    // else: transient miss — keep the current availability + last-known list.
   }, [url]);
 
   useEffect(() => {
@@ -327,16 +341,23 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
 
   const send = useCallback(async () => {
     const message = input.trim();
-    if (!message || busy) return;
+    if (!message || busy || resuming) return;
 
     const history: ChatMessage[] = turns
       .filter((t) => !t.error)
       .map((t) => ({ role: t.role, content: t.content }));
 
-    // Mint the conversation id lazily on the first turn (service mode only),
-    // then reuse it for every subsequent turn so they append to one transcript.
+    // Persist only when the agent is in service mode AND its `/conversations`
+    // route wasn't found to be absent — so we skip `conversationId` entirely
+    // for older/unreachable agents (`sidebarAvailable === false`). `null`
+    // (not yet probed) is treated as supported, so the very first turn still
+    // persists rather than racing the health probe.
+    const persistSupported = persistEnabled && sidebarAvailable !== false;
+
+    // Mint the conversation id lazily on the first turn, then reuse it for
+    // every subsequent turn so they append to one transcript.
     let activeId = conversationId;
-    if (persistEnabled && !activeId) {
+    if (persistSupported && !activeId) {
       activeId = mintConversationId();
       setConversationId(activeId);
       storeId(url, activeId);
@@ -359,7 +380,7 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
         {
           message,
           history,
-          conversationId: persistEnabled ? activeId ?? undefined : undefined,
+          conversationId: persistSupported ? activeId ?? undefined : undefined,
           signal: controller.signal,
         },
         (evt) => {
@@ -411,6 +432,7 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
   }, [
     input,
     busy,
+    resuming,
     turns,
     url,
     patchLast,
@@ -423,6 +445,9 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
   // Start a fresh conversation: drop the transcript and mint a new id.
   const newChat = useCallback(() => {
     abortRef.current?.abort();
+    resumeAbortRef.current?.abort();
+    resumeTokenRef.current += 1;
+    setResuming(false);
     setTurns([]);
     setInput('');
     setResumeError(null);
@@ -436,13 +461,22 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
   }, [persistEnabled, url]);
 
   // Load a past conversation's transcript and continue posting to its id.
+  // Guards against interleaving: it marks the UI busy (blocking sends), aborts
+  // any prior in-flight resume, and drops its own result if a newer resume (or
+  // `newChat`) has since bumped the token — so rapid clicks can't apply
+  // out-of-order and land on the wrong transcript.
   const resumeConversation = useCallback(
     async (id: string) => {
-      if (busy || id === conversationId) return;
-      abortRef.current?.abort();
+      if (busy || resuming || id === conversationId) return;
+      resumeAbortRef.current?.abort();
+      const controller = new AbortController();
+      resumeAbortRef.current = controller;
+      const token = (resumeTokenRef.current += 1);
+      setResuming(true);
       setResumeError(null);
       try {
-        const detail = await getConversation(url, id);
+        const detail = await getConversation(url, id, controller.signal);
+        if (token !== resumeTokenRef.current) return; // superseded
         setTurns(
           detail.history.map((m) => ({
             role: m.role,
@@ -455,12 +489,15 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
         setConversationId(detail.conversationId);
         if (persistEnabled) storeId(url, detail.conversationId);
       } catch (err) {
+        if (controller.signal.aborted || token !== resumeTokenRef.current) return;
         setResumeError(
           err instanceof Error ? err.message : 'Failed to load that conversation'
         );
+      } finally {
+        if (token === resumeTokenRef.current) setResuming(false);
       }
     },
-    [busy, conversationId, url, persistEnabled]
+    [busy, resuming, conversationId, url, persistEnabled]
   );
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -598,18 +635,23 @@ export function AgentChat({ url, title, placeholder, info }: AgentChatProps) {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={placeholder}
+          placeholder={resuming ? 'Loading conversation…' : placeholder}
           rows={1}
+          disabled={resuming}
           className="max-h-40 min-h-[44px] resize-none"
         />
         <Button
           onClick={() => void send()}
-          disabled={busy || !input.trim()}
+          disabled={busy || resuming || !input.trim()}
           size="icon"
           className="size-11 shrink-0"
           aria-label="Send message"
         >
-          {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+          {busy || resuming ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <Send className="size-4" />
+          )}
         </Button>
       </div>
       </div>

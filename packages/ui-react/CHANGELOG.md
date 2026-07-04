@@ -6,7 +6,7 @@
 
 - Agent chat: support persisting and resuming conversations against `@davepi/agent` ≥ 0.5.0.
 
-  `streamAgentChat` now accepts an optional `conversationId` (sent on `POST /chat` so service-mode agents persist the transcript). Adds `listConversations` (`GET /conversations`, feature-detects — returns `null` on older agents) and `getConversation` (`GET /conversations/:id`, path-encoded) for building a conversation sidebar with click-to-resume, plus the `ConversationSummary` / `ConversationDetail` / `ConversationStatus` types.
+  `streamAgentChat` now accepts an optional `conversationId` (sent on `POST /chat` so service-mode agents persist the transcript). Adds `listConversations` (`GET /conversations`, feature-detects — returns a `ConversationListResult` that distinguishes a definitively-absent route on older agents from a transient failure) and `getConversation` (`GET /conversations/:id`, path-encoded) for building a conversation sidebar with click-to-resume, plus the `ConversationSummary` / `ConversationDetail` / `ConversationStatus` / `ConversationListResult` types. Both response parsers sanitise the agent's JSON so callers can render results without extra guards.
 
 ## 0.6.0
 

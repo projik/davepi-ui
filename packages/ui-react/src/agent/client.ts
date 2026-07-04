@@ -246,28 +246,78 @@ export async function streamAgentChat(
 }
 
 /**
+ * Outcome of {@link listConversations}. `conversations` is the listed rows on
+ * success, else `null`. `unsupported` is `true` only when the route is
+ * *definitively* absent (HTTP 404) — an agent older than 0.5.0 — so callers can
+ * hide the sidebar for good. Any other failure (network error, 5xx, malformed
+ * body) leaves `unsupported: false`, marking it a transient miss worth
+ * retrying rather than a permanent capability gap.
+ */
+export interface ConversationListResult {
+  conversations: ConversationSummary[] | null;
+  unsupported: boolean;
+}
+
+/** Coerce an unknown array into well-formed {@link ConversationSummary} rows. */
+function sanitizeSummaries(items: unknown[]): ConversationSummary[] {
+  const out: ConversationSummary[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Record<string, unknown>;
+    if (typeof c.conversationId !== 'string') continue;
+    out.push({
+      conversationId: c.conversationId,
+      channelUserId: typeof c.channelUserId === 'string' ? c.channelUserId : null,
+      status: typeof c.status === 'string' ? (c.status as ConversationStatus) : 'open',
+      lastTurnAt: typeof c.lastTurnAt === 'string' ? c.lastTurnAt : '',
+      snapshotAt: typeof c.snapshotAt === 'string' ? c.snapshotAt : null,
+      preview: typeof c.preview === 'string' ? c.preview : null,
+    });
+  }
+  return out;
+}
+
+/** Keep only well-formed `{ role, content }` turns from an unknown history. */
+function sanitizeHistory(history: unknown): ChatMessage[] {
+  if (!Array.isArray(history)) return [];
+  const out: ChatMessage[] = [];
+  for (const item of history) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Record<string, unknown>;
+    if ((m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') {
+      out.push({ role: m.role, content: m.content });
+    }
+  }
+  return out;
+}
+
+/**
  * List persisted conversations from the agent's `GET /conversations`, newest
- * first. Resolves to the array on success, or `null` when the endpoint is
- * unavailable — a network error, a non-2xx, or an agent older than 0.5.0 that
- * 404s the route. Never throws: the sidebar feature-detects on a non-null
- * result and the chat keeps working without it.
+ * first. Never throws — returns a {@link ConversationListResult} that
+ * distinguishes a definitively-absent route (404, `unsupported: true`) from a
+ * transient miss (`conversations: null, unsupported: false`), so the sidebar
+ * can hide permanently for old agents yet recover from a passing blip. Rows are
+ * sanitised, so callers can render them without extra guards.
  */
 export async function listConversations(
   baseUrl: string,
   signal?: AbortSignal
-): Promise<ConversationSummary[] | null> {
+): Promise<ConversationListResult> {
   try {
     const res = await fetch(joinUrl(baseUrl, '/conversations'), {
       method: 'GET',
       signal,
       credentials: 'include',
     });
-    if (!res.ok) return null;
+    if (res.status === 404) return { conversations: null, unsupported: true };
+    if (!res.ok) return { conversations: null, unsupported: false };
     const body = (await res.json()) as { conversations?: unknown };
-    if (!body || !Array.isArray(body.conversations)) return null;
-    return body.conversations as ConversationSummary[];
+    if (!body || !Array.isArray(body.conversations)) {
+      return { conversations: null, unsupported: false };
+    }
+    return { conversations: sanitizeSummaries(body.conversations), unsupported: false };
   } catch {
-    return null;
+    return { conversations: null, unsupported: false };
   }
 }
 
@@ -294,6 +344,12 @@ export async function getConversation(
         : `Agent responded ${res.status}`
     );
   }
-  const body = (await res.json()) as ConversationDetail;
-  return { ...body, history: Array.isArray(body.history) ? body.history : [] };
+  const body = (await res.json()) as Partial<ConversationDetail> & { history?: unknown };
+  return {
+    conversationId:
+      typeof body.conversationId === 'string' ? body.conversationId : conversationId,
+    status: typeof body.status === 'string' ? body.status : 'open',
+    lastTurnAt: typeof body.lastTurnAt === 'string' ? body.lastTurnAt : '',
+    history: sanitizeHistory(body.history),
+  };
 }

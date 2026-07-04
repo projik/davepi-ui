@@ -180,24 +180,60 @@ describe('streamAgentChat', () => {
 });
 
 describe('listConversations', () => {
-  it('returns the conversations array on success', async () => {
+  it('returns sanitised rows on success (unsupported: false)', async () => {
     const rows = [
       { conversationId: 'sess-3f9c', channelUserId: null, status: 'open', lastTurnAt: 'x', preview: 'hi' },
     ];
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ conversations: rows })));
-    expect(await listConversations('http://localhost:5060')).toEqual(rows);
+    const result = await listConversations('http://localhost:5060');
+    expect(result.unsupported).toBe(false);
+    expect(result.conversations).toEqual([
+      {
+        conversationId: 'sess-3f9c',
+        channelUserId: null,
+        status: 'open',
+        lastTurnAt: 'x',
+        snapshotAt: null,
+        preview: 'hi',
+      },
+    ]);
   });
 
-  it('returns null when the route 404s (agent < 0.5.0)', async () => {
+  it('drops malformed rows so callers can render without guards', async () => {
+    const rows = [
+      { conversationId: 'ok', status: 'open', lastTurnAt: 'x' },
+      { status: 'open' }, // no conversationId → dropped
+      null, // → dropped
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ conversations: rows })));
+    const result = await listConversations('http://localhost:5060');
+    expect(result.conversations?.map((c) => c.conversationId)).toEqual(['ok']);
+  });
+
+  it('flags a 404 as definitively unsupported (agent < 0.5.0)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, { status: 404, ok: false })));
-    expect(await listConversations('http://localhost:5060')).toBeNull();
+    expect(await listConversations('http://localhost:5060')).toEqual({
+      conversations: null,
+      unsupported: true,
+    });
   });
 
-  it('returns null (never throws) on a network error or malformed body', async () => {
+  it('treats a network error / 5xx / malformed body as a transient miss (not unsupported)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
-    expect(await listConversations('http://localhost:5060')).toBeNull();
+    expect(await listConversations('http://localhost:5060')).toEqual({
+      conversations: null,
+      unsupported: false,
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, { status: 503, ok: false })));
+    expect(await listConversations('http://localhost:5060')).toEqual({
+      conversations: null,
+      unsupported: false,
+    });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ nope: true })));
-    expect(await listConversations('http://localhost:5060')).toBeNull();
+    expect(await listConversations('http://localhost:5060')).toEqual({
+      conversations: null,
+      unsupported: false,
+    });
   });
 });
 
@@ -231,5 +267,29 @@ describe('getConversation', () => {
     );
     const detail = await getConversation('http://localhost:5060', 'x');
     expect(detail.history).toEqual([]);
+  });
+
+  it('filters malformed turns out of history', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          conversationId: 'x',
+          status: 'open',
+          lastTurnAt: 'x',
+          history: [
+            { role: 'user', content: 'hi' },
+            { role: 'system', content: 'nope' }, // bad role → dropped
+            { role: 'assistant', content: 42 }, // non-string content → dropped
+            { role: 'assistant', content: 'ok' },
+          ],
+        })
+      )
+    );
+    const detail = await getConversation('http://localhost:5060', 'x');
+    expect(detail.history).toEqual([
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: 'ok' },
+    ]);
   });
 });
