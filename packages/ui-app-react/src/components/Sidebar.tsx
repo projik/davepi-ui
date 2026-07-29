@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { Workflow } from 'lucide-react';
 import {
   useDavepiConfig,
   useDescribe,
@@ -42,6 +43,19 @@ export function Sidebar() {
         >
           Dashboard
         </Link>
+        {data?.registry.get('workflow') ? (
+          <Link
+            to="/workflows"
+            className={cn(
+              'flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors hover:bg-accent hover:text-accent-foreground',
+              (pathname === '/workflows' || pathname.startsWith('/workflows/')) &&
+                'bg-accent text-accent-foreground'
+            )}
+          >
+            <Workflow className="size-4 shrink-0 text-muted-foreground" />
+            Workflows
+          </Link>
+        ) : null}
         {isPending ? <div className="px-3 py-2 text-xs text-muted-foreground">Loading…</div> : null}
         {error ? (
           <div className="px-3 py-2 text-xs text-destructive">

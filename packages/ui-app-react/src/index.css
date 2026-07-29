@@ -61,3 +61,47 @@
     font-feature-settings: 'rlig' 1, 'calt' 1;
   }
 }
+
+/* React Flow (@xyflow/react) — map the canvas onto the app's HSL theme
+   tokens. The library reads `--xy-*` custom properties with `*-default`
+   fallbacks, so overriding the non-default names here restyles everything.
+   Because the values reference the theme tokens above, the `.dark` class
+   swap re-themes the canvas automatically; the `.dark` block below only
+   tunes the few pieces that need different treatment on dark. */
+.react-flow {
+  --xy-background-color: hsl(var(--background));
+  --xy-background-pattern-color: hsl(var(--border));
+  --xy-edge-stroke: hsl(var(--muted-foreground) / 0.6);
+  --xy-edge-stroke-selected: hsl(var(--primary));
+  --xy-edge-label-background-color: hsl(var(--card));
+  --xy-edge-label-color: hsl(var(--muted-foreground));
+  --xy-connectionline-stroke: hsl(var(--primary));
+  --xy-node-color: hsl(var(--card-foreground));
+  --xy-node-background-color: hsl(var(--card));
+  --xy-node-border: 1px solid hsl(var(--border));
+  --xy-node-border-radius: var(--radius);
+  --xy-node-boxshadow-hover: 0 1px 4px 1px hsl(var(--foreground) / 0.08);
+  --xy-node-boxshadow-selected: 0 0 0 2px hsl(var(--ring));
+  --xy-handle-background-color: hsl(var(--primary));
+  --xy-handle-border-color: hsl(var(--background));
+  --xy-selection-background-color: hsl(var(--primary) / 0.08);
+  --xy-selection-border: 1px dashed hsl(var(--primary));
+  --xy-controls-button-background-color: hsl(var(--card));
+  --xy-controls-button-background-color-hover: hsl(var(--accent));
+  --xy-controls-button-color: hsl(var(--foreground));
+  --xy-controls-button-color-hover: hsl(var(--accent-foreground));
+  --xy-controls-button-border-color: hsl(var(--border));
+  --xy-controls-box-shadow: 0 1px 3px 0 hsl(var(--foreground) / 0.1);
+  --xy-minimap-background-color: hsl(var(--card));
+  --xy-minimap-mask-background-color: hsl(var(--muted) / 0.6);
+  --xy-attribution-background-color: hsl(var(--background) / 0.6);
+}
+
+.dark .react-flow {
+  /* Dots need a touch more presence against the dark slate background,
+     and hover shadows read better lifted from black. */
+  --xy-background-pattern-color: hsl(var(--border) / 0.9);
+  --xy-edge-stroke: hsl(var(--muted-foreground) / 0.8);
+  --xy-node-boxshadow-hover: 0 1px 4px 1px hsl(0 0% 0% / 0.4);
+  --xy-controls-box-shadow: 0 1px 3px 0 hsl(0 0% 0% / 0.4);
+}
