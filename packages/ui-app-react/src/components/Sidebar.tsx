@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { Workflow } from 'lucide-react';
 import {
   useDavepiConfig,
   useDescribe,
@@ -26,6 +27,9 @@ export function Sidebar() {
   const { data, isPending, error } = useDescribe();
   const { config } = useDavepiConfig();
   const { pathname } = useLocation();
+  // Same list-permission gate the generated resource links use — the
+  // hand-written Workflows link must not out-privilege them.
+  const workflowPerm = useResourcePerm('workflow', 'list');
 
   return (
     <aside className="flex w-60 flex-col border-r border-border bg-card">
@@ -42,6 +46,19 @@ export function Sidebar() {
         >
           Dashboard
         </Link>
+        {data?.registry.get('workflow') && workflowPerm.allowed ? (
+          <Link
+            to="/workflows"
+            className={cn(
+              'flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors hover:bg-accent hover:text-accent-foreground',
+              (pathname === '/workflows' || pathname.startsWith('/workflows/')) &&
+                'bg-accent text-accent-foreground'
+            )}
+          >
+            <Workflow className="size-4 shrink-0 text-muted-foreground" />
+            Workflows
+          </Link>
+        ) : null}
         {isPending ? <div className="px-3 py-2 text-xs text-muted-foreground">Loading…</div> : null}
         {error ? (
           <div className="px-3 py-2 text-xs text-destructive">

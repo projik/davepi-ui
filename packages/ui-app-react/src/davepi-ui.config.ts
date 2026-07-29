@@ -35,4 +35,12 @@ export default defineConfig({
   //   account: { category: 'CRM', icon: 'users' },     // lucide name or emoji
   //   auditLog: { hidden: true },                        // off the menu; route still works
   // },
+
+  // The workflow plugin's resources are edited through the dedicated
+  // Workflows section (canvas editor at /workflows), so their auto-generated
+  // sidebar entries are hidden. The generated /r/workflow routes still work.
+  resources: {
+    workflow: { hidden: true },
+    workflow_run: { hidden: true },
+  },
 });

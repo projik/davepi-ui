@@ -3,6 +3,7 @@ import type {
   DescribeManifest,
   DescribeRelation,
   DescribeSchemaEntry,
+  DescribeStateMachine,
 } from './types.js';
 import { labelize, pluralize } from '../label.js';
 
@@ -134,6 +135,27 @@ export class SchemaRegistry {
       out.push(this.toEdge(source, name, def));
     }
     return out;
+  }
+
+  /**
+   * Declared state machine for a field on a resource, or `undefined` when
+   * the resource / field has none (backends predating the manifest addition
+   * simply omit `stateMachines`).
+   */
+  stateMachine(pathOrKey: string, field: string): DescribeStateMachine | undefined {
+    return this.get(pathOrKey)?.stateMachines?.[field];
+  }
+
+  /**
+   * Legal next states for a field currently in `currentState`. Returns `[]`
+   * when the resource has no state machine on the field, or when the state
+   * is terminal / unknown — callers can render transition buttons straight
+   * off the result without null-guarding.
+   */
+  transitionsFrom(pathOrKey: string, field: string, currentState: string): string[] {
+    const machine = this.stateMachine(pathOrKey, field);
+    if (!machine) return [];
+    return machine.transitions[currentState] ?? [];
   }
 
   /** Fields visible to the given role set, in schema order. */
