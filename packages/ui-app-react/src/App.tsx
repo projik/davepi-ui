@@ -4,8 +4,7 @@ import { AuthGuard, useAuth } from '@davepi/ui-react';
 import { AppShell } from './components/AppShell';
 import { LoginScreen } from './pages/LoginScreen';
 import { DashboardPage } from './pages/DashboardPage';
-import { WorkflowListPage } from './pages/WorkflowListPage';
-import { WorkflowEditorPage } from './pages/WorkflowEditorPage';
+import { WorkflowsSection } from './components/workflow/WorkflowsSection';
 import { ResourceListPage } from './pages/ResourceListPage';
 import { ResourceCreatePage } from './pages/ResourceCreatePage';
 import { ResourceEditPage } from './pages/ResourceEditPage';
@@ -62,8 +61,7 @@ export function App() {
         }
       >
         <Route index element={<DashboardPage />} />
-        <Route path="workflows" element={<WorkflowListPage />} />
-        <Route path="workflows/:id" element={<WorkflowEditorPage />} />
+        <Route path="workflows/*" element={<WorkflowsSection />} />
         <Route path="r/:path" element={<ResourceListPage />} />
         <Route path="r/:path/new" element={<ResourceCreatePage />} />
         <Route path="r/:path/:id" element={<ResourceDetailPage />} />

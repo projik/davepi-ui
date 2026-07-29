@@ -101,6 +101,26 @@ function WorkflowEditor() {
   edgesRef.current = edges;
   const hydratedRef = useRef(false);
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Monotonic edit revision, bumped by every local edit. A save snapshots
+   * it at start and only clears `dirty` when it is unchanged on success —
+   * edits made while the PUT was in flight keep the doc dirty, so the
+   * hydrate-unless-dirty effect can't clobber them with the refetch. */
+  const editRevRef = useRef(0);
+
+  const markDirty = useCallback(() => {
+    editRevRef.current += 1;
+    setDirty(true);
+  }, []);
+
+  // Warn before the tab unloads while there are unsaved changes.
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [dirty]);
 
   // Hydrate local editor state from the fetched doc — on first load and
   // after each save-triggered refetch — but never over unsaved local edits.
@@ -131,18 +151,18 @@ function WorkflowEditor() {
 
   const handleNodesChange = useCallback(
     (changes: NodeChange<EditorNode>[]) => {
-      if (changes.some((c) => c.type !== 'select' && c.type !== 'dimensions')) setDirty(true);
+      if (changes.some((c) => c.type !== 'select' && c.type !== 'dimensions')) markDirty();
       onNodesChange(changes);
     },
-    [onNodesChange]
+    [markDirty, onNodesChange]
   );
 
   const handleEdgesChange = useCallback(
     (changes: EdgeChange<EditorEdge>[]) => {
-      if (changes.some((c) => c.type !== 'select')) setDirty(true);
+      if (changes.some((c) => c.type !== 'select')) markDirty();
       onEdgesChange(changes);
     },
-    [onEdgesChange]
+    [markDirty, onEdgesChange]
   );
 
   const isValidConnection = useCallback(
@@ -170,9 +190,9 @@ function WorkflowEditor() {
           ...(branch ? { sourceHandle: branch, label: branch } : {}),
         },
       ]);
-      setDirty(true);
+      markDirty();
     },
-    [setEdges]
+    [markDirty, setEdges]
   );
 
   const addNode = useCallback(
@@ -188,9 +208,9 @@ function WorkflowEditor() {
         };
         return [...nds.map((n) => (n.selected ? { ...n, selected: false } : n)), node];
       });
-      setDirty(true);
+      markDirty();
     },
-    [setNodes]
+    [markDirty, setNodes]
   );
 
   const patchNodeConfig = useCallback(
@@ -206,9 +226,9 @@ function WorkflowEditor() {
           return { ...n, data: { ...n.data, config } };
         })
       );
-      setDirty(true);
+      markDirty();
     },
-    [setNodes]
+    [markDirty, setNodes]
   );
 
   const setNodeLabel = useCallback(
@@ -220,18 +240,18 @@ function WorkflowEditor() {
             : n
         )
       );
-      setDirty(true);
+      markDirty();
     },
-    [setNodes]
+    [markDirty, setNodes]
   );
 
   const deleteNode = useCallback(
     (nodeId: string) => {
       setNodes((nds) => nds.filter((n) => n.id !== nodeId));
       setEdges((eds) => eds.filter((e) => e.source !== nodeId && e.target !== nodeId));
-      setDirty(true);
+      markDirty();
     },
-    [setEdges, setNodes]
+    [markDirty, setEdges, setNodes]
   );
 
   // --- server interactions -------------------------------------------------
@@ -242,13 +262,19 @@ function WorkflowEditor() {
   async function handleSave() {
     setActionError(null);
     setNotice(null);
+    const revAtSave = editRevRef.current;
     try {
       const graph = toBackendGraph(nodes, edges);
       // PUT responds with an update summary, not the doc; the hook's
       // invalidation re-fetches and the hydration effect re-syncs.
       await save.mutateAsync({ id, body: { name, description, ...graph } });
-      setDirty(false);
-      setNotice('Saved.');
+      // Editing stays enabled while the PUT is in flight. Only mark the doc
+      // clean when nothing changed since the snapshot we sent — otherwise
+      // leave it dirty so the refetch can't clobber the newer edits.
+      if (editRevRef.current === revAtSave) {
+        setDirty(false);
+        setNotice('Saved.');
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     }
@@ -322,7 +348,7 @@ function WorkflowEditor() {
       <div className="space-y-3">
         <p className="text-destructive">{doc.error.message}</p>
         <Button asChild variant="outline" size="sm">
-          <Link to="/workflows">
+          <Link to="..">
             <ArrowLeft className="mr-1 h-4 w-4" />
             Back to workflows
           </Link>
@@ -335,7 +361,14 @@ function WorkflowEditor() {
     <div className="flex h-full min-h-[480px] flex-col gap-3">
       <header className="flex flex-wrap items-center gap-3">
         <Button asChild variant="ghost" size="icon" title="Back to workflows">
-          <Link to="/workflows">
+          <Link
+            to=".."
+            onClick={(event) => {
+              if (dirty && !window.confirm('You have unsaved changes. Leave without saving?')) {
+                event.preventDefault();
+              }
+            }}
+          >
             <ArrowLeft className="h-4 w-4" />
           </Link>
         </Button>
@@ -343,7 +376,7 @@ function WorkflowEditor() {
           value={name}
           onChange={(e) => {
             setName(e.target.value);
-            setDirty(true);
+            markDirty();
           }}
           className="h-9 w-64 font-medium"
           aria-label="Workflow name"
@@ -472,7 +505,7 @@ function WorkflowEditor() {
                   placeholder="What does this workflow do?"
                   onChange={(e) => {
                     setDescription(e.target.value);
-                    setDirty(true);
+                    markDirty();
                   }}
                 />
               </div>

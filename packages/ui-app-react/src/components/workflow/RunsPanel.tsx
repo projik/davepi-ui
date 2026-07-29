@@ -16,20 +16,26 @@ import {
 /**
  * Execution history for one workflow: newest-first `workflow_run` list
  * with expandable per-step detail (status, duration, pretty-printed
- * input/output/error). Polls every couple of seconds while any listed run
- * is still queued/running — TanStack's `refetchInterval` callback reads
- * the freshest data, so polling stops by itself once everything settles.
+ * input/output/error). Polls every couple of seconds while the current
+ * page contains a queued/running run — TanStack's `refetchInterval`
+ * callback reads the freshest data, so polling stops by itself once
+ * everything settles (active runs always land on page 1 of the
+ * newest-first sort, so deeper pages naturally never poll).
  */
 export function RunsPanel({ workflowId }: { workflowId: string }) {
   const { client } = useAuth();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [page, setPage] = useState(1);
 
   const runs = useQuery({
-    queryKey: runsQueryKey(workflowId),
+    // Page is part of the key; the editor invalidates by the un-paged
+    // prefix (`runsQueryKey(id)`), which matches every page.
+    queryKey: [...runsQueryKey(workflowId), page],
     queryFn: () =>
       client.list<WorkflowRun>('/api/v1/workflow_run', {
         filter: { workflowId },
         sort: '-createdAt',
+        page,
       }),
     refetchInterval: (query) => {
       const results = query.state.data?.results ?? [];
@@ -52,17 +58,42 @@ export function RunsPanel({ workflowId }: { workflowId: string }) {
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-1.5">
         <div className="text-xs text-muted-foreground">
-          {runs.data ? `${runs.data.totalResults} run(s)` : 'Loading…'}
+          {runs.data
+            ? `${runs.data.totalResults} run(s) · page ${runs.data.page} of ${runs.data.totalPages ?? '?'}`
+            : 'Loading…'}
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => void runs.refetch()}
-          title="Refresh runs"
-        >
-          <RefreshCw className={cn('h-3.5 w-3.5', runs.isFetching && 'animate-spin')} />
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            disabled={!runs.data || (runs.data.prevPage ?? 0) < 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            Previous
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            disabled={!runs.data?.nextPage}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Next
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2"
+            onClick={() => void runs.refetch()}
+            title="Refresh runs"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', runs.isFetching && 'animate-spin')} />
+          </Button>
+        </div>
       </div>
       <div className="flex-1 overflow-auto">
         {runs.error ? (

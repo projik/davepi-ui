@@ -27,6 +27,9 @@ export function Sidebar() {
   const { data, isPending, error } = useDescribe();
   const { config } = useDavepiConfig();
   const { pathname } = useLocation();
+  // Same list-permission gate the generated resource links use — the
+  // hand-written Workflows link must not out-privilege them.
+  const workflowPerm = useResourcePerm('workflow', 'list');
 
   return (
     <aside className="flex w-60 flex-col border-r border-border bg-card">
@@ -43,7 +46,7 @@ export function Sidebar() {
         >
           Dashboard
         </Link>
-        {data?.registry.get('workflow') ? (
+        {data?.registry.get('workflow') && workflowPerm.allowed ? (
           <Link
             to="/workflows"
             className={cn(

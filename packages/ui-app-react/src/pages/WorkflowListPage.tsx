@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Loader2, Plus, Workflow } from 'lucide-react';
-import { useCreateResource, useDescribe, useResourceList } from '@davepi/ui-react';
+import { useCreateResource, useDescribe, useResourceList, useResourcePerm } from '@davepi/ui-react';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -25,12 +25,14 @@ export function WorkflowListPage() {
   const { data: describe, isPending: describePending } = useDescribe();
   const navigate = useNavigate();
   const create = useCreateResource<WorkflowDoc>('workflow');
+  const createPerm = useResourcePerm('workflow', 'create');
   const [createError, setCreateError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
 
   const backendHasWorkflows = !!describe?.registry.get('workflow');
 
   const list = useResourceList<WorkflowDoc>('workflow', {
-    params: { sort: '-createdAt' },
+    params: { page, sort: '-createdAt' },
     enabled: backendHasWorkflows,
   });
 
@@ -38,7 +40,8 @@ export function WorkflowListPage() {
     setCreateError(null);
     try {
       const doc = await create.mutateAsync({ name: 'Untitled workflow', nodes: [], edges: [] });
-      navigate(`/workflows/${doc._id}`);
+      // Route-relative: resolves to /workflows/<id> from the section index.
+      navigate(doc._id);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : String(err));
     }
@@ -72,14 +75,16 @@ export function WorkflowListPage() {
             Event-driven automations executed by the backend.
           </p>
         </div>
-        <Button type="button" disabled={create.isPending} onClick={() => void handleCreate()}>
-          {create.isPending ? (
-            <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-          ) : (
-            <Plus className="mr-1 h-4 w-4" />
-          )}
-          New workflow
-        </Button>
+        {createPerm.allowed ? (
+          <Button type="button" disabled={create.isPending} onClick={() => void handleCreate()}>
+            {create.isPending ? (
+              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+            ) : (
+              <Plus className="mr-1 h-4 w-4" />
+            )}
+            New workflow
+          </Button>
+        ) : null}
       </header>
 
       {createError ? <p className="text-sm text-destructive">{createError}</p> : null}
@@ -121,7 +126,7 @@ export function WorkflowListPage() {
               <TableRow
                 key={wf._id}
                 className="cursor-pointer"
-                onClick={() => navigate(`/workflows/${wf._id}`)}
+                onClick={() => navigate(wf._id)}
               >
                 <TableCell className="font-medium">{wf.name || 'Untitled workflow'}</TableCell>
                 <TableCell>
@@ -143,8 +148,30 @@ export function WorkflowListPage() {
         </Table>
       </div>
 
-      <footer className="text-xs text-muted-foreground">
-        {list.data ? `${list.data.totalResults} workflow(s)` : null}
+      <footer className="flex items-center justify-between text-xs text-muted-foreground">
+        <div>
+          {list.data
+            ? `${list.data.totalResults} total · page ${list.data.page} of ${list.data.totalPages ?? '?'}`
+            : null}
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!list.data || (list.data.prevPage ?? 0) < 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            Previous
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!list.data?.nextPage}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Next
+          </Button>
+        </div>
       </footer>
     </div>
   );
