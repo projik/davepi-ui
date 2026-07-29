@@ -6,7 +6,7 @@ describe('SchemaRegistry', () => {
   const registry = new SchemaRegistry(manifest);
 
   it('lists short paths in sorted order', () => {
-    expect(registry.paths()).toEqual(['account', 'contact', 'deal']);
+    expect(registry.paths()).toEqual(['account', 'contact', 'deal', 'workflow']);
   });
 
   it('resolves a resource by short path', () => {
@@ -82,5 +82,44 @@ describe('SchemaRegistry', () => {
   it('previews a record using displayField', () => {
     expect(registry.preview('account', { accountName: 'Acme' })).toBe('Acme');
     expect(registry.preview('account', { _id: 'abc123' })).toBe('abc123');
+  });
+
+  it('exposes a declared state machine via stateMachine()', () => {
+    const machine = registry.stateMachine('workflow', 'status');
+    expect(machine).toBeDefined();
+    expect(machine?.initial).toBe('draft');
+    expect(machine?.states).toEqual(['draft', 'active', 'paused', 'archived']);
+    expect(machine?.transitions.draft).toEqual(['active', 'archived']);
+  });
+
+  it('returns undefined from stateMachine() for fields / resources without one', () => {
+    expect(registry.stateMachine('workflow', 'name')).toBeUndefined();
+    expect(registry.stateMachine('account', 'status')).toBeUndefined();
+    expect(registry.stateMachine('nope', 'status')).toBeUndefined();
+  });
+
+  it('lists legal next states via transitionsFrom()', () => {
+    expect(registry.transitionsFrom('workflow', 'status', 'draft')).toEqual([
+      'active',
+      'archived',
+    ]);
+    expect(registry.transitionsFrom('workflow', 'status', 'paused')).toEqual([
+      'active',
+      'archived',
+    ]);
+  });
+
+  it('returns [] from transitionsFrom() for terminal / unknown states and missing machines', () => {
+    // Terminal state declares an explicit empty transition list.
+    expect(registry.transitionsFrom('workflow', 'status', 'archived')).toEqual([]);
+    // States the machine has never heard of are treated as terminal.
+    expect(registry.transitionsFrom('workflow', 'status', 'bogus')).toEqual([]);
+    // No machine at all → [] so callers can render buttons unguarded.
+    expect(registry.transitionsFrom('account', 'status', 'draft')).toEqual([]);
+  });
+
+  it('surfaces endpoints.mcp when the backend declares MCP tools', () => {
+    expect(registry.get('workflow')?.endpoints.mcp).toContain('create_workflow');
+    expect(registry.get('account')?.endpoints.mcp).toBeUndefined();
   });
 });

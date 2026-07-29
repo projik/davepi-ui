@@ -12,6 +12,9 @@ import type { DescribeManifest } from '../../src/describe/types.js';
  *     an inverse anywhere; the UI hides the field from create / edit forms.
  *   - `deal` — explicit `belongsTo: account`, plus an enum + currency
  *     hint to cover field-hint passthrough.
+ *   - `workflow` — declares a `status` state machine (`stateMachines`
+ *     manifest block) and `endpoints.mcp`, covering the registry's
+ *     `stateMachine()` / `transitionsFrom()` helpers.
  */
 export const manifest: DescribeManifest = {
   service: { name: 'test', version: '0.0.0' },
@@ -112,6 +115,46 @@ export const manifest: DescribeManifest = {
         schema: 'GET    /api/v1/deal-schema',
       },
       graphql: { queries: [], mutations: [], relations: ['deal.account'] },
+    },
+    'v1/workflow': {
+      version: 'v1',
+      path: '/api/v1/workflow',
+      collection: 'workflow',
+      displayField: 'name',
+      fields: [
+        { name: 'userId', type: 'String', required: true, stamped: true },
+        { name: 'name', type: 'String', required: true, searchable: true },
+        {
+          name: 'status',
+          type: 'String',
+          enum: ['draft', 'active', 'paused', 'archived'],
+          default: 'draft',
+        },
+      ],
+      stateMachines: {
+        status: {
+          initial: 'draft',
+          states: ['draft', 'active', 'paused', 'archived'],
+          transitions: {
+            draft: ['active', 'archived'],
+            active: ['paused', 'archived'],
+            paused: ['active', 'archived'],
+            archived: [],
+          },
+        },
+      },
+      features: { softDelete: false, audit: false },
+      endpoints: {
+        list: 'GET    /api/v1/workflow',
+        create: 'POST   /api/v1/workflow',
+        bulkPut: 'PUT    /api/v1/workflow',
+        get: 'GET    /api/v1/workflow/:id',
+        update: 'PUT    /api/v1/workflow/:id',
+        delete: 'DELETE /api/v1/workflow/:id',
+        schema: 'GET    /api/v1/workflow-schema',
+        mcp: ['list_workflow', 'get_workflow', 'create_workflow', 'update_workflow'],
+      },
+      graphql: { queries: [], mutations: [] },
     },
   },
 };

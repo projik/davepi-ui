@@ -136,6 +136,19 @@ export interface DescribeEndpoints {
   history?: string;
   files?: Record<string, { upload: string; fetch: string; delete: string }>;
   aggregations?: string[];
+  /** MCP tool names exposed for this resource (e.g. `['list_workflow', 'create_workflow']`). */
+  mcp?: string[];
+}
+
+/**
+ * Declared state machine for a single field. Transitions map each state to
+ * the list of states it may move to; terminal states map to an empty array
+ * (or are simply absent).
+ */
+export interface DescribeStateMachine {
+  initial?: string;
+  states: string[];
+  transitions: Record<string, string[]>;
 }
 
 export interface DescribeGraphql {
@@ -154,6 +167,8 @@ export interface DescribeSchemaEntry {
   endpoints: DescribeEndpoints;
   graphql: DescribeGraphql;
   relations?: Record<string, DescribeRelation>;
+  /** State machines keyed by field name (e.g. `{ status: { states, transitions } }`). */
+  stateMachines?: Record<string, DescribeStateMachine>;
   aggregations?: DescribeAggregation[];
   fileFields?: DescribeFileField[];
   acl?: DescribeAcl;
